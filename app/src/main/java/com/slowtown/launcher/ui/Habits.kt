@@ -152,22 +152,26 @@ private fun HabitRows(
                 }
             }
         }
-        plan.forEach { (kind, perWeek) ->
+        plan.forEach { item ->
+            val kind = item.kind
             val done = marks[kind].orEmpty()
-            val count = Habits.lastWeekCount(done, today)
+            // La cuenta es la de la semana de la racha, la misma del resumen.
+            val streak = Habits.streak(item, done, today)
+            val count = streak.weekCount
+            val goal = streak.weekGoal
             Row(verticalAlignment = Alignment.CenterVertically) {
-                StreakFlame(kind, Habits.streak(perWeek, done, today).days)
+                StreakFlame(kind, streak)
                 Spacer(Modifier.width(FLAME_GAP))
                 Text(
-                    "$count/$perWeek",
+                    "$count/$goal",
                     modifier = Modifier.width(COUNT),
                     style = MaterialTheme.typography.labelLarge,
-                    color = if (count >= perWeek) DONE else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (count >= goal) DONE else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Row(
                     Modifier
                         .clearAndSetSemantics {
-                            contentDescription = "${kind.label}, últimos 7 días: $count de $perWeek. Ver el resumen"
+                            contentDescription = "${kind.label}, esta semana: $count de $goal. Ver el resumen"
                         }
                         .clickable(onClick = onOpen),
                     horizontalArrangement = Arrangement.spacedBy(GAP),
@@ -188,11 +192,11 @@ private fun HabitRows(
  * y sin número.
  */
 @Composable
-private fun StreakFlame(kind: HabitKind, days: Int) {
-    val color = flameColor(days)
-    // Semanas enteras (lo pidió Marcos el 24/11): la racha se cuenta por
-    // días, pero el número es de semanas, y aparece al cumplir la primera.
-    val weeks = days / 7
+private fun StreakFlame(kind: HabitKind, streak: Habits.Streak) {
+    // Las semanas cumplidas (lo pidió Marcos el 24/11): el fuego se prende el
+    // día que empieza la racha, y el número aparece al cumplir la primera.
+    val weeks = streak.weeks
+    val color = flameColor(lit = streak.since != null, weeks = weeks)
     Box(
         Modifier
             .size(FLAME)
@@ -216,16 +220,15 @@ private fun StreakFlame(kind: HabitKind, days: Int) {
     }
 }
 
-/** Entre los colores de [FLAME_STOPS], según las semanas de racha; sin racha, el gris de los bordes. */
-private fun flameColor(days: Int): Color {
-    if (days <= 0) return OUTLINE
-    val weeks = days / 7f
+/** Entre los colores de [FLAME_STOPS], según las semanas cumplidas; sin racha, el gris de los bordes. */
+private fun flameColor(lit: Boolean, weeks: Int): Color {
+    if (!lit) return OUTLINE
     val upper = FLAME_STOPS.indexOfFirst { it.first >= weeks }
     if (upper == -1) return FLAME_STOPS.last().second
     if (upper == 0) return FLAME_STOPS.first().second
     val (fromWeeks, from) = FLAME_STOPS[upper - 1]
     val (toWeeks, to) = FLAME_STOPS[upper]
-    return lerp(from, to, (weeks - fromWeeks) / (toWeeks - fromWeeks))
+    return lerp(from, to, (weeks - fromWeeks).toFloat() / (toWeeks - fromWeeks))
 }
 
 /** El botón de hoy: vacío con el dibujo, o verde cuando hoy ya está marcado. */
@@ -271,7 +274,8 @@ fun HabitsScreen(
     FormScaffold(title = "Hábitos", onBack = onBack) {
         HintText("Tocá un día para marcarlo o desmarcarlo.")
         OutlinedButton(onClick = onChoose, modifier = Modifier.fillMaxWidth()) { Text("Elegir hábitos") }
-        plan.forEach { (kind, perWeek) ->
+        plan.forEach { item ->
+            val (kind, perWeek) = item
             val done = marks[kind].orEmpty()
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 HabitGlyph(
@@ -287,10 +291,11 @@ fun HabitsScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            val weekStart = Habits.currentWeekStart(perWeek, done, today)
-            val week = done.count { !it.isBefore(weekStart) && !it.isAfter(today) }
-            val streak = Habits.streak(perWeek, done, today)
-            val weeks = streak.days / 7
+            val streak = Habits.streak(item, done, today)
+            val weekStart = streak.weekStart
+            // Una meta más alta a mitad de semana rige desde la siguiente: que se entienda.
+            val later = if (streak.weekGoal < perWeek) " (la de $perWeek, desde la próxima)" else ""
+            val weeks = streak.weeks
             // «Racha: 2 semanas (16 días, desde el 9 de noviembre)»: el fuego
             // dice las semanas, y acá también los días y desde cuándo.
             val since = streak.since?.let {
@@ -298,7 +303,7 @@ fun HabitsScreen(
                     "${it.month.getDisplayName(TextStyle.FULL, SPANISH)})"
             }.orEmpty()
             HintText(
-                "Esta semana: $week de $perWeek · Racha: $weeks ${if (weeks == 1) "semana" else "semanas"}$since · " +
+                "Esta semana: ${streak.weekCount} de ${streak.weekGoal}$later · Racha: $weeks ${if (weeks == 1) "semana" else "semanas"}$since · " +
                     "Días en total: ${done.count { !it.isAfter(today) }}",
             )
             Graph(kind, done, today, weekStart, onToggle)
@@ -395,7 +400,7 @@ private fun Graph(
     kind: HabitKind,
     done: Set<LocalDate>,
     today: LocalDate,
-    /** Donde empieza la semana de ahora ([Habits.currentWeekStart]): esa celda lleva la marca. */
+    /** Donde empieza la semana de ahora ([Habits.Streak.weekStart]): esa celda lleva la marca. */
     weekStart: LocalDate,
     onToggle: (HabitKind, LocalDate) -> Unit,
 ) {

@@ -176,7 +176,7 @@ TAMANIO_ENTRADA=100                          # el de entrada
 TAMANIO_CHICO=80                             # el que se prueba
 TXT_HOY_MEDITAR='Meditación de hoy'          # los botones de hoy de los hábitos, por su descripción
 TXT_HOY_EJERCICIO='Ejercicio de hoy'
-TXT_FILA_HABITO=', últimos 7 días: '         # «Meditar, últimos 7 días: 1 de 2. Ver el resumen»
+TXT_FILA_HABITO=', esta semana: '         # «Meditar, esta semana: 1 de 2. Ver el resumen»
 TXT_VER_RESUMEN='. Ver el resumen'
 TXT_HABITOS_TITULO='Hábitos'                 # el resumen
 TXT_HABITOS_PISTA='Tocá un día para marcarlo o desmarcarlo.'
@@ -1409,35 +1409,55 @@ lunes_de() { dia_mas "$1" $((1 - $(date -u -d "$1" +%u))); }   # el lunes de la 
 contar_entre() {   # contar_entre DESDE HASTA: cuántas de las fechas de stdin caen entre las dos
   awk -v a="$1" -v b="$2" '$0 != "" && $0 >= a && $0 <= b { n++ } END { print n + 0 }'
 }
-racha_de() {   # racha_de META HOY: los días de racha, hoy incluido (fechas en stdin)
-  # Como Habits.streak: se pierde el día en que los 7 días que terminan ahí no
-  # llegan a la meta (hoy, sólo si ni marcándolo llega), y empieza el primer
-  # día marcado después de la última vez que se perdió.
+racha_de() {   # racha_de META HOY: «días semanas inicio cuenta meta» de la racha (fechas en stdin)
+  # Como Habits.streak, con la meta fija: semanas de 7 días desde el día que
+  # empezó; cada una tiene que llegar a la meta, suma apenas llega, y se pierde
+  # el día en que ya no puede llegar (hoy cuenta como marcable). Sin racha, la
+  # semana de ahora es la de calendario. Imprime los días de racha, las semanas
+  # cumplidas, el primer día de la semana de ahora, lo marcado en ella y su meta.
   python3 -I -c '
 import sys
 from datetime import date, timedelta
 meta, hoy = int(sys.argv[1]), date.fromisoformat(sys.argv[2])
 dias = {date.fromisoformat(l.strip()) for l in sys.stdin if l.strip()}
-dias = {d for d in dias if d <= hoy}
-if not dias:
-    print(0); sys.exit()
-cuenta = lambda fin: sum(fin - timedelta(i) in dias for i in range(7))
-perdida = hoy
-while perdida >= min(dias):
-    falta = 1 if perdida == hoy and hoy not in dias else 0
-    if cuenta(perdida) + falta < meta:
-        break
-    perdida -= timedelta(1)
-desde = [d for d in dias if d >= perdida - timedelta(5)]
-print((hoy - min(desde)).days + 1 if desde else 0)
+marcados = sorted(d for d in dias if d <= hoy)
+def sin_racha():
+    lunes = hoy - timedelta(hoy.weekday())
+    n = sum(lunes + timedelta(i) in dias for i in range((hoy - lunes).days + 1))
+    print(0, 0, lunes, n, meta); sys.exit()
+if not marcados: sin_racha()
+inicio = marcados[0]
+while True:
+    bloque, semanas, roto = inicio, 0, None
+    while roto is None:
+        fin = bloque + timedelta(6)
+        ultimo = min(fin, hoy)
+        n = 0
+        d = bloque
+        while d <= ultimo:
+            n += d in dias
+            marcable = 1 if d == hoy and d not in dias else 0
+            if n + marcable + (fin - d).days < meta:
+                roto = d
+                break
+            d += timedelta(1)
+        if roto: break
+        if fin >= hoy:
+            semanas += n >= meta
+            print((hoy - inicio).days + 1, semanas, bloque, n, meta); sys.exit()
+        semanas += 1
+        bloque = fin + timedelta(1)
+    siguientes = [m for m in marcados if m > roto]
+    if not siguientes: sin_racha()
+    inicio = siguientes[0]
 ' "$1" "$2"
 }
 MESES=(enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre)
 racha_texto() {   # racha_texto META HOY: como el resumen, «2 semanas (16 días, desde el 9 de noviembre)» (fechas en stdin)
-  local fechas d s desde
+  local fechas d w s desde
   fechas=$(cat)
-  d=$(racha_de "$1" "$2" <<<"$fechas")
-  if (( d / 7 == 1 )); then s='1 semana'; else s="$((d / 7)) semanas"; fi
+  read -r d w _ <<<"$(racha_de "$1" "$2" <<<"$fechas")"
+  if (( w == 1 )); then s='1 semana'; else s="$w semanas"; fi
   if (( d > 0 )); then
     desde=$(dia_mas "$2" $((1 - d)))
     s+=" ($d $( ((d == 1)) && echo día || echo días), desde el $((10#$(date -u -d "$desde" +%d))) de ${MESES[$((10#$(date -u -d "$desde" +%m) - 1))]})"
@@ -1506,8 +1526,8 @@ esperar_lejos_de_medianoche() {   # si falta poco para la medianoche del emulado
   fi
 }
 afirmar_habitos() {   # afirmar_habitos QUÉ: que Inicio muestre los hábitos como están guardados
-  # Por hábito: «N/meta» con N de los últimos 7 días, la fila con la misma
-  # cuenta, el fuego con las semanas enteras de racha, y el
+  # Por hábito: «N/meta» con N de la semana de la racha, la fila con la misma
+  # cuenta, el fuego con las semanas cumplidas, y el
   # botón de hoy marcado si hoy está guardado. Más las iniciales.
   local que=$1 hoy h dias n esperado e marcado racha semanas fuego mal_=() dice=()
   hoy=$(hoy_en_el_emulador)
@@ -1517,13 +1537,12 @@ afirmar_habitos() {   # afirmar_habitos QUÉ: que Inicio muestre los hábitos co
   fi
   for h in "${HABITOS[@]}"; do
     dias=$(dias_de_habito "$h")
-    n=$(contar_entre "$(dia_mas "$hoy" -6)" "$hoy" <<<"$dias")
-    esperado="$n/${HABITO_META[$h]}"
+    local meta
+    read -r _ racha _ n meta <<<"$(racha_de "${HABITO_META[$h]}" "$hoy" <<<"$dias")"
+    esperado="$n/$meta"
     ui texto "$esperado" >/dev/null || mal_+=("no dice $esperado para $h")
-    ui texto "${HABITO_NOMBRE[$h]}$TXT_FILA_HABITO$n de ${HABITO_META[$h]}$TXT_VER_RESUMEN" >/dev/null ||
-      mal_+=("la fila de $h no dice «$n de ${HABITO_META[$h]}»")
-    racha=$(racha_de "${HABITO_META[$h]}" "$hoy" <<<"$dias")
-    racha=$((racha / 7))   # el fuego dice semanas enteras; la racha se cuenta por días
+    ui texto "${HABITO_NOMBRE[$h]}$TXT_FILA_HABITO$n de $meta$TXT_VER_RESUMEN" >/dev/null ||
+      mal_+=("la fila de $h no dice «$n de $meta»")
     if (( racha == 1 )); then semanas='1 semana'; else semanas="$racha semanas"; fi
     fuego="$TXT_RACHA${HABITO_NOMBRE[$h]}: $semanas"
     ui texto "$fuego" >/dev/null ||
@@ -2459,15 +2478,10 @@ paso_8b() {
   # La línea de cuentas de cada hábito, contra lo guardado.
   for h in "${HABITOS[@]}"; do
     dias=$(dias_de_habito "$h")
-    # La semana de ahora: con racha, desde el día que empezó, de a 7 días; sin racha, desde el lunes.
-    local racha_d inicio
-    racha_d=$(racha_de "${HABITO_META[$h]}" "$hoy" <<<"$dias")
-    if (( racha_d > 0 )); then
-      inicio=$(dia_mas "$hoy" $(( -((racha_d - 1) % 7) )))
-    else
-      inicio=$(lunes_de "$hoy")
-    fi
-    esperado="Esta semana: $(contar_entre "$inicio" "$hoy" <<<"$dias") de ${HABITO_META[$h]}"
+    # La semana de ahora es la de la racha (sin racha, la de calendario).
+    local cuenta meta
+    read -r _ _ _ cuenta meta <<<"$(racha_de "${HABITO_META[$h]}" "$hoy" <<<"$dias")"
+    esperado="Esta semana: $cuenta de $meta"
     esperado+=" · Racha: $(racha_texto "${HABITO_META[$h]}" "$hoy" <<<"$dias")"
     esperado+=" · Días en total: $(contar_entre 0000-00-00 "$hoy" <<<"$dias")"
     volcar_ui

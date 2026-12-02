@@ -34,8 +34,13 @@ enum class HabitKind(val key: String, val label: String, val todayLabel: String,
     }
 }
 
-/** Un hábito elegido para Inicio, con cuántas veces por semana se propone. */
-data class HabitPlan(val kind: HabitKind, val perWeek: Int)
+/**
+ * Un hábito elegido para Inicio, con cuántas veces por semana se propone, y
+ * las metas que tuvo antes ([goals], de la más vieja a la de ahora): cada
+ * semana se juzga con la meta que regía entonces, así subir la meta no rompe
+ * la racha (lo pidió Marcos el 2/12).
+ */
+data class HabitPlan(val kind: HabitKind, val perWeek: Int, val goals: List<Habits.Goal> = emptyList())
 
 object Habits {
 
@@ -49,54 +54,131 @@ object Habits {
     fun lastDays(today: LocalDate, count: Int = 7): List<LocalDate> =
         (count - 1 downTo 0).map { today.minusDays(it.toLong()) }
 
-    /** Cuántos de los últimos 7 días están marcados: la meta se mira en una ventana que corre. */
-    fun lastWeekCount(days: Set<LocalDate>, today: LocalDate): Int = lastDays(today).count { it in days }
-
     /** El lunes de la semana de [date]. */
     fun weekStart(date: LocalDate): LocalDate = date.with(DayOfWeek.MONDAY)
 
-    fun weekCount(days: Set<LocalDate>, monday: LocalDate): Int = (0L..6L).count { monday.plusDays(it) in days }
+    /** Una meta, en veces por semana, que rige desde [from] (incluido). */
+    data class Goal(val from: LocalDate, val perWeek: Int)
+
+    /** Desde siempre: la meta de antes de que se guardaran los cambios. */
+    // LocalDate.EPOCH recién existe en Android 13 (API 33): en el S10e, con 12, se cerraba.
+    val SINCE_EVER: LocalDate = LocalDate.of(1970, 1, 1)
+
+    /** La meta de [plan] el día [date]: la última que empezó hasta ese día. */
+    fun goalOn(plan: HabitPlan, date: LocalDate): Int =
+        plan.goals.lastOrNull { !it.from.isAfter(date) }?.perWeek ?: plan.goals.firstOrNull()?.perWeek ?: plan.perWeek
 
     /**
-     * La racha de un hábito: desde qué día viene y cuántos días lleva, hoy
-     * incluido. Sin racha, [since] es null y [days] 0.
+     * La racha de un hábito y la semana de ahora.
+     *
+     * @param since el día que empezó; null sin racha.
+     * @param days los días desde que empezó, hoy incluido.
+     * @param weeks las semanas cumplidas, la de ahora incluida si ya llegó a la meta.
+     * @param weekStart el primer día de la semana de ahora.
+     * @param weekCount los días marcados en la semana de ahora, hasta hoy.
+     * @param weekGoal la meta de la semana de ahora.
      */
-    data class Streak(val since: LocalDate?, val days: Int)
+    data class Streak(
+        val since: LocalDate?,
+        val days: Int,
+        val weeks: Int,
+        val weekStart: LocalDate,
+        val weekCount: Int,
+        val weekGoal: Int,
+    )
 
     /**
-     * La racha, sin semanas de calendario (lo pidió Marcos el 24/11: que
-     * empiece el día que empezás y termine el día que la perdés). Se pierde el
-     * día en que los 7 días que terminan ahí no llegan a la meta: los días ya
-     * pasados, mirando lo marcado; hoy, sólo si ni marcándolo llega. Empieza
-     * el primer día marcado después de la última vez que se perdió, y los 7
-     * días que empiezan ahí tienen tiempo de cumplir la meta: una racha de
-     * días nueva vale desde el primer día.
+     * La racha, en semanas de 7 días que empiezan el día que empezó la racha
+     * (lo pidió Marcos el 24/11: que empiece el día que empezás y termine el
+     * día que la perdés; y el 2/12, que cuente semanas cumplidas). Empieza el
+     * primer día marcado; cada semana tiene que llegar a su meta, la menor de
+     * las que rigieron en esa semana (subir la meta a mitad de semana no la
+     * rompe); una semana suma apenas llega; y se pierde el día en que esa
+     * semana ya no puede llegar, aunque se marquen todos los días que le
+     * quedan (hoy cuenta como marcable). La siguiente empieza el primer día
+     * marcado después. Sin racha, la semana de ahora es la de calendario.
+     *
+     * Antes miraba cada tramo de 7 días seguidos: un tramo entre dos semanas
+     * cumplidas podía cortarla (con 5 por semana, a Marcos le quedaba en 2
+     * semanas en vez de 5).
      */
-    fun streak(perWeek: Int, days: Set<LocalDate>, today: LocalDate): Streak {
-        val first = days.filter { !it.isAfter(today) }.minOrNull() ?: return Streak(null, 0)
-        fun count(end: LocalDate) = (0L..6L).count { end.minusDays(it) in days }
-        // El último día en que se perdió. El de antes del primer marcado siempre
-        // lo es: sus 7 días no tienen nada.
-        var lost = today
-        while (lost >= first) {
-            val missing = if (lost == today && today !in days) 1 else 0
-            if (count(lost) + missing < perWeek) break
-            lost = lost.minusDays(1)
+    fun streak(plan: HabitPlan, days: Set<LocalDate>, today: LocalDate): Streak {
+        val marked = days.filter { !it.isAfter(today) }.sorted()
+        var start = marked.firstOrNull() ?: return noStreak(plan, days, today)
+        while (true) {
+            var blockStart = start
+            var weeks = 0
+            var broken: LocalDate? = null
+            while (broken == null) {
+                val blockEnd = blockStart.plusDays(6)
+                val last = minOf(blockEnd, today)
+                val goal = dates(blockStart, last).minOf { goalOn(plan, it) }
+                var count = 0
+                for (d in dates(blockStart, last)) {
+                    if (d in days) count++
+                    val markable = if (d == today && d !in days) 1 else 0
+                    val left = (blockEnd.toEpochDay() - d.toEpochDay()).toInt()
+                    if (count + markable + left < goal) {
+                        broken = d
+                        break
+                    }
+                }
+                if (broken != null) break
+                if (!blockEnd.isBefore(today)) {
+                    if (count >= goal) weeks++
+                    val length = (today.toEpochDay() - start.toEpochDay()).toInt() + 1
+                    return Streak(start, length, weeks, blockStart, count, goal)
+                }
+                weeks++
+                blockStart = blockEnd.plusDays(1)
+            }
+            start = marked.firstOrNull { it.isAfter(broken) } ?: return noStreak(plan, days, today)
         }
-        val since = days.filter { !it.isBefore(lost.minusDays(5)) && !it.isAfter(today) }.minOrNull()
-            ?: return Streak(null, 0)
-        return Streak(since, (today.toEpochDay() - since.toEpochDay()).toInt() + 1)
     }
 
+    /** Sin racha: la semana de ahora es la de calendario, de lunes a hoy. */
+    private fun noStreak(plan: HabitPlan, days: Set<LocalDate>, today: LocalDate): Streak {
+        val monday = weekStart(today)
+        return Streak(null, 0, 0, monday, dates(monday, today).count { it in days }, goalOn(plan, today))
+    }
+
+    private fun dates(from: LocalDate, to: LocalDate): Sequence<LocalDate> =
+        generateSequence(from) { it.plusDays(1) }.takeWhile { !it.isAfter(to) }
+
     /**
-     * El primer día de la semana de ahora. Con racha, las semanas se cuentan
-     * desde el día que empezó (las mismas que dice el fuego), así que pueden
-     * arrancar cualquier día; sin racha, el lunes.
+     * Las metas de cada hábito, para guardar al cambiar el plan: si la de un
+     * hábito cambió, rige desde hoy (si ya había cambiado hoy, la reemplaza).
+     * Un hábito sin metas guardadas empieza con la menor entre la de entrada y
+     * la elegida, desde siempre: de lo de antes no se sabe la meta, y con la
+     * menor no se corta una racha que se venía cumpliendo.
      */
-    fun currentWeekStart(perWeek: Int, days: Set<LocalDate>, today: LocalDate): LocalDate {
-        val streak = streak(perWeek, days, today)
-        val since = streak.since ?: return weekStart(today)
-        return since.plusDays(((streak.days - 1) / 7 * 7).toLong())
+    fun withGoals(plan: List<HabitPlan>, stored: Map<String, List<Goal>>, today: LocalDate): List<HabitPlan> =
+        plan.map { item ->
+            var goals = stored[item.kind.key].orEmpty()
+            if (goals.isEmpty()) goals = listOf(Goal(SINCE_EVER, minOf(item.kind.defaultPerWeek, item.perWeek)))
+            if (goalOn(item.copy(goals = goals), today) != item.perWeek) {
+                goals = goals.filter { it.from.isBefore(today) } + Goal(today, item.perWeek)
+            }
+            item.copy(goals = goals)
+        }
+
+    /** Como JSON: `{"meditar":[["1970-01-01",2],["2026-12-02",3]], …}`. */
+    fun serializeGoals(goals: Map<String, List<Goal>>): String = JSONObject().apply {
+        goals.forEach { (key, list) ->
+            put(key, JSONArray().apply { list.forEach { put(JSONArray().put(it.from.toString()).put(it.perWeek)) } })
+        }
+    }.toString()
+
+    fun parseGoals(json: String?): Map<String, List<Goal>> {
+        val stored = json?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return emptyMap()
+        return stored.keys().asSequence().associateWith { key ->
+            val array = stored.optJSONArray(key) ?: JSONArray()
+            (0 until array.length()).mapNotNull { i ->
+                val item = array.optJSONArray(i) ?: return@mapNotNull null
+                val from = runCatching { LocalDate.parse(item.optString(0)) }.getOrNull() ?: return@mapNotNull null
+                Goal(from, item.optInt(1, 1).coerceIn(1, 7))
+            }.sortedBy { it.from }
+        }
     }
 
     fun parse(stored: Set<String>): Set<LocalDate> =

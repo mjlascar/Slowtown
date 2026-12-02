@@ -183,6 +183,14 @@ class Prefs(context: Context) {
         get() = Habits.parsePlan(prefs.getString(KEY_HABIT_PLAN, null))
         set(value) = prefs.edit().putString(KEY_HABIT_PLAN, Habits.serializePlan(value)).apply()
 
+    /**
+     * Las metas que tuvo cada hábito, por clave, con desde cuándo rigió cada
+     * una ([Habits.Goal]): cada semana de la racha se juzga con la suya.
+     */
+    var habitGoals: Map<String, List<Habits.Goal>>
+        get() = Habits.parseGoals(prefs.getString(KEY_HABIT_GOALS, null))
+        set(value) = prefs.edit().putString(KEY_HABIT_GOALS, Habits.serializeGoals(value)).apply()
+
     /** Si la hora de dormir está prendida ([com.slowtown.launcher.admin.Bedtime]). Con contraseña. */
     var bedtimeEnabled: Boolean
         get() = prefs.getBoolean(KEY_BEDTIME_ENABLED, false)
@@ -317,5 +325,6 @@ class Prefs(context: Context) {
         const val KEY_SITE_USAGE = "site_usage"
         const val KEY_HABIT_PREFIX = "habit_"
         const val KEY_HABIT_PLAN = "habit_plan"
+        const val KEY_HABIT_GOALS = "habit_goals"
     }
 }

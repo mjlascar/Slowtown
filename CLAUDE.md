@@ -123,23 +123,28 @@ cuentas. Lo que cierra de verdad es Device Owner, que se activa por cable con
 - **Hábitos** (`apps/Habits.kt`, `ui/Habits.kt`, `ui/HabitIcons.kt`): sin app
   aparte. Van en el lugar del widget, y vienen puestos (`Prefs.habitsWidget`,
   salvo que ya haya un widget de otra app); en el selector de widget son
-  «Hábitos de Slowtown». Una fila por hábito: a la izquierda, un fuego con la
-  racha en semanas enteras (`Habits.streak` la cuenta por días; el fuego se
-  prende desde el primer día y el número aparece con la primera semana), que
-  pasa de brasa a fuego fuerte con las semanas. Desde el 24/11 no mira semanas de calendario (lo pidió Marcos:
-  que empiece el día que empezás y termine el día que la perdés): se pierde
-  el día en que los 7 días que terminan ahí no llegan a la meta (hoy, sólo si
-  ni marcándolo llega), y empieza el primer día marcado después; el resumen
-  dice desde cuándo. Los
+  «Hábitos de Slowtown». Una fila por hábito: a la izquierda, un fuego con las
+  semanas cumplidas de la racha (`Habits.streak`; se prende desde el primer
+  día y el número aparece con la primera semana), que pasa de brasa a fuego
+  fuerte. La racha (rehecha el 2/12, cuando Marcos vio que con 5 semanas
+  cumplidas decía 2): empieza el primer día marcado y se cuenta en semanas
+  de 7 días desde ahí, no de calendario (lo pidió el 24/11); cada una tiene
+  que llegar a su meta, suma apenas llega, y la racha se pierde el día en
+  que esa semana ya no puede llegar (hoy cuenta como marcable). Antes miraba
+  cada tramo de 7 días seguidos, y uno entre dos semanas cumplidas la
+  cortaba. Cada semana se juzga con la meta que regía (`Prefs.habitGoals`,
+  `Habits.withGoals`): subir la meta no rompe lo de antes, y a mitad de
+  semana rige desde la siguiente (el resumen lo dice). De antes del
+  historial no se sabe la meta: se toma la menor entre la de entrada y la
+  elegida. Inicio cuenta la semana de la racha, como el resumen. Los
   últimos 7 días, como los cuadraditos de GitHub, hoy a la derecha; cuánto
   lleva contra la meta en esos 7 días; y a la derecha, pegado al día de hoy,
   el botón que lo marca. En una pantalla angosta (el S10e) los cuadraditos se
   achican para que entre todo. Tocar
   los cuadraditos abre «Hábitos», el resumen por semanas (el primer día
   de la semana de ahora lleva una marca ámbar, un arco abierto abajo que la
-  dibuja la celda misma: lo pidió Marcos el 26/11; con racha, las semanas se
-  cuentan desde que empezó, `Habits.currentWeekStart`, y pueden arrancar
-  cualquier día; sin racha, el lunes; «Esta semana» cuenta desde ahí), donde se puede marcar un día pasado, y de ahí «Elegir hábitos»: un catálogo de 14 (`HabitKind`,
+  dibuja la celda misma: lo pidió Marcos el 26/11; con racha, la semana es la
+  de la racha y puede arrancar cualquier día; sin racha, el lunes), donde se puede marcar un día pasado, y de ahí «Elegir hábitos»: un catálogo de 14 (`HabitKind`,
   cada uno con su dibujo hecho con Canvas, sin emojis), hasta 4 en Inicio, cada
   uno con sus veces por semana (de 1 a 7). De entrada, lo que Marcos se propuso:
   meditar 2 y ejercicio 3. Sin contraseña: no afloja nada. El plan se guarda en

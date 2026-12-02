@@ -1114,12 +1114,24 @@ class HomeActivity : ComponentActivity() {
     /** Qué hábitos van en Inicio y cuántas veces por semana: sin contraseña, no afloja nada. */
     private fun saveHabitPlan(plan: List<HabitPlan>) {
         prefs.habitPlan = plan
-        habitPlan = plan
+        habitPlan = withGoals(plan)
+    }
+
+    /**
+     * El plan con las metas que tuvo cada hábito: si una cambió, rige desde
+     * hoy, y se guarda (las de los hábitos que se sacaron quedan, por si vuelven).
+     */
+    private fun withGoals(plan: List<HabitPlan>): List<HabitPlan> {
+        val stored = prefs.habitGoals
+        val result = Habits.withGoals(plan, stored, LocalDate.now())
+        val updated = stored + result.associate { it.kind.key to it.goals }
+        if (updated != stored) prefs.habitGoals = updated
+        return result
     }
 
     private fun refreshHabits() {
         today = LocalDate.now()
-        habitPlan = prefs.habitPlan
+        habitPlan = withGoals(prefs.habitPlan)
         habitMarks = HabitKind.entries.associateWith { Habits.parse(prefs.habitDays(it)) }
     }
 
